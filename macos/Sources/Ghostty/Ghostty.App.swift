@@ -904,10 +904,12 @@ extension Ghostty {
             if let candidate = URL(string: action.url), let scheme = candidate.scheme {
                 return scheme.lowercased() == "file" && candidate.isFileURL ? candidate : nil
             }
-            // Matched link text without a scheme is a path, already resolved
-            // against the surface's directory by the core.
+            // Matched link text without a scheme is a path, which the core resolves
+            // against the surface's directory when it can. One still relative was
+            // not resolved and would resolve against the app's own directory.
             guard action.kind != .osc8, !action.url.isEmpty else { return nil }
-            return URL(filePath: NSString(string: action.url).standardizingPath)
+            let path = NSString(string: action.url).standardizingPath
+            return path.hasPrefix("/") ? URL(filePath: path) : nil
         }
 
         private static func openUntrustedURL(_ value: String) -> Bool {
