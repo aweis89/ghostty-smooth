@@ -163,7 +163,15 @@ enum DebugSnapshot {
 
     static func scale(_ args: [String: Any], _ window: NSWindow, default fallback: CGFloat) -> CGFloat {
         if args["retina"] as? Bool == true { return window.backingScaleFactor }
-        return CGFloat((args["scale"] as? NSNumber)?.doubleValue ?? Double(fallback))
+        // Bounded: the bitmap is width × height × scale², rendered on the main thread.
+        let scale = (args["scale"] as? NSNumber)?.doubleValue ?? Double(fallback)
+        return CGFloat(min(max(scale, 0.1), 4))
+    }
+
+    /// `name` in the user's own temporary directory (`$TMPDIR`, which only
+    /// they can read), not `/tmp`: snapshots show whatever the terminals do.
+    static func privateTemp(_ name: String) -> String {
+        FileManager.default.temporaryDirectory.appendingPathComponent(name).path
     }
 
     static func timestamp() -> String {
@@ -227,7 +235,7 @@ enum DebugSnapshot {
     }
 
     static func snap(_ args: [String: Any]) throws -> [String: Any] {
-        let path = args["path"] as? String ?? "/tmp/ghostty-snap-\(timestamp()).png"
+        let path = args["path"] as? String ?? privateTemp("ghostty-snap-\(timestamp()).png")
         if args["raw"] as? Bool == true {
             // A terminal's own last frame, its whole grid, before any clipping.
             let view = try DebugCommands.surface(args["surface"] as? String)
@@ -250,9 +258,9 @@ enum DebugSnapshot {
         let window = try DebugCommands.window(args)
         let recording = Recording(
             window: window,
-            dir: args["dir"] as? String ?? "/tmp/ghostty-record-\(timestamp())",
-            seconds: (args["seconds"] as? NSNumber)?.doubleValue ?? 2,
-            fps: (args["fps"] as? NSNumber)?.doubleValue ?? 30,
+            dir: args["dir"] as? String ?? privateTemp("ghostty-record-\(timestamp())"),
+            seconds: min((args["seconds"] as? NSNumber)?.doubleValue ?? 2, 30),
+            fps: min((args["fps"] as? NSNumber)?.doubleValue ?? 30, 120),
             scale: scale(args, window, default: 0.5),
             crop: try crop(args),
             reply: reply)

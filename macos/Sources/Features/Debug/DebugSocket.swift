@@ -38,6 +38,14 @@ final class DebugSocket {
 
     static private(set) var shared: DebugSocket?
 
+    /// Whether synthetic input may go on: input that plays out over time
+    /// (`type`, `key` with gaps, `drag`) stops when the socket is turned
+    /// off or down to view-only mid-way. Main thread only.
+    static var allowsInput: Bool {
+        guard let current = shared else { return false }
+        return !current.closed && current.access == .full
+    }
+
     static func startIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["GHOSTTY_DEBUG_SOCKET"],
               !path.isEmpty, shared == nil else { return }
@@ -86,6 +94,11 @@ final class DebugSocket {
     private var closed = false
     let fromEnvironment: Bool
     private var source: DispatchSourceRead?
+    /// The socket file this bound, so `shutDown` never removes a newer one.
+    private var boundFile: (dev: dev_t, ino: ino_t)?
+    /// Connected clients, so `shutDown` can wake each blocked `read`.
+    private let clientsLock = NSLock()
+    private var clients = Set<Int32>()
     private static let acceptQueue = DispatchQueue(label: "ghostty.debug-socket")
 
     private init(path: String, access: Access, fromEnvironment: Bool) {
@@ -127,6 +140,8 @@ final class DebugSocket {
             return false
         }
         chmod(path, 0o600)
+        var boundInfo = stat()
+        if lstat(path, &boundInfo) == 0 { boundFile = (boundInfo.st_dev, boundInfo.st_ino) }
         // A dispatch source rather than a thread blocked in accept, so `stop`
         // can close the socket: closing a descriptor doesn't wake an accept.
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
@@ -143,7 +158,14 @@ final class DebugSocket {
         source?.cancel()
         source = nil
         var info = stat()
-        if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { unlink(path) }
+        if let file = boundFile, lstat(path, &info) == 0,
+           info.st_dev == file.dev, info.st_ino == file.ino {
+            unlink(path)
+        }
+        // Idle clients would otherwise hold their threads until they hang up.
+        clientsLock.lock()
+        clients.forEach { _ = shutdown($0, SHUT_RDWR) }
+        clientsLock.unlock()
     }
 
     /// Whether an app is listening on `path`.
@@ -172,13 +194,26 @@ final class DebugSocket {
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
             var on: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            DispatchQueue.global(qos: .userInitiated).async { self.serve(client) }
+            clientsLock.lock()
+            clients.insert(client)
+            clientsLock.unlock()
+            // A thread each, not the global queue: a client blocks its thread
+            // in read, and GCD caps how many it gives out.
+            let thread = Thread { self.serve(client) }
+            thread.name = "ghostty.debug-socket.client"
+            thread.start()
         }
     }
 
     /// Answers each request line on `fd` in turn, running it on the main thread.
     private func serve(_ fd: Int32) {
-        defer { close(fd) }
+        defer {
+            // Under the lock, so `shutDown` never shuts a reused descriptor.
+            clientsLock.lock()
+            clients.remove(fd)
+            close(fd)
+            clientsLock.unlock()
+        }
         var pending = Data()
         var chunk = [UInt8](repeating: 0, count: 65536)
         while true {
@@ -567,7 +602,8 @@ enum DebugCommands {
         guard let pattern = args["pattern"] as? String else { throw Failure("wait needs a pattern") }
         let regex = try NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
         let scope = args["scope"] as? String ?? "viewport"
-        let timeout = (args["timeout"] as? NSNumber)?.doubleValue ?? 10
+        // Bounded: it polls on the main thread, and nothing cancels it.
+        let timeout = min((args["timeout"] as? NSNumber)?.doubleValue ?? 10, 120)
         let absent = args["absent"] as? Bool ?? false
         let deadline = Date().addingTimeInterval(timeout)
         func poll() {

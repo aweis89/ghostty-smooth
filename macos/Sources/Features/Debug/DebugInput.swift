@@ -140,7 +140,7 @@ enum DebugInput {
 
     /// Runs `steps` one after another, `gap` seconds apart, then `done`.
     static func play(_ steps: [() -> Void], gap: Double, done: @escaping () -> Void) {
-        guard let first = steps.first else {
+        guard let first = steps.first, DebugSocket.allowsInput else {
             DispatchQueue.main.asyncAfter(deadline: .now() + gap, execute: done)
             return
         }
