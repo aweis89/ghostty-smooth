@@ -8,31 +8,93 @@ import GhosttyKit
 /// keys and mouse input, and window snapshots. It exists so a coding agent can
 /// see and test UI changes without Screen Recording or Accessibility access.
 ///
-/// Off unless `GHOSTTY_DEBUG_SOCKET` names a socket path. The protocol is one
-/// JSON object per line each way: `{"cmd": "dump"}` → `{"ok": true, ...}`.
-/// Coordinates are points from the top-left of a window's content view.
+/// Off unless turned on one of two ways: `GHOSTTY_DEBUG_SOCKET` names a socket
+/// path at launch (full access, for isolated test builds), or the app calls
+/// `start(path:access:)` at runtime (a setting, which can also make it
+/// view-only, and `stop()` turns it off again). One socket at a time, and the
+/// environment's wins. The protocol is one JSON object per line each way:
+/// `{"cmd": "dump"}` → `{"ok": true, ...}`. Coordinates are points from the
+/// top-left of a window's content view.
 final class DebugSocket {
+    /// What a client may do.
+    enum Access: Equatable {
+        /// Every command, synthetic input and menu items included.
+        case full
+        /// Only commands that look (`viewCommands`, plus the app's own in
+        /// `extra`); snapshots go to their default temporary paths, never to
+        /// a path the client names.
+        case viewOnly(extra: Set<String>)
+
+        var name: String {
+            switch self {
+            case .full: return "full"
+            case .viewOnly: return "view"
+            }
+        }
+    }
+
+    /// Upstream's commands that change nothing but a temporary snapshot file.
+    static let viewCommands: Set<String> = ["ping", "dump", "text", "wait", "views", "layers", "hit", "snap", "record"]
+
     static private(set) var shared: DebugSocket?
 
     static func startIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["GHOSTTY_DEBUG_SOCKET"],
               !path.isEmpty, shared == nil else { return }
-        let server = DebugSocket(path: path)
-        if server.start() {
+        let server = DebugSocket(path: path, access: .full, fromEnvironment: true)
+        if server.bindAndListen() {
             shared = server
         } else {
             Ghostty.logger.warning("debug socket: could not listen on \(path, privacy: .public)")
         }
     }
 
-    private let path: String
-    private var listenFD: Int32 = -1
-
-    private init(path: String) {
-        self.path = path
+    /// Listen on `path` with `access`, replacing a socket an earlier call
+    /// opened, or just change the access of one already on `path`. Main
+    /// thread only. False when it can't listen there, or when the
+    /// environment's socket is up (the test build that asked for it keeps it).
+    @discardableResult
+    static func start(path: String, access: Access) -> Bool {
+        if let current = shared {
+            if current.fromEnvironment { return false }
+            if current.path == path {
+                current.access = access
+                return true
+            }
+            stop()
+        }
+        let server = DebugSocket(path: path, access: access, fromEnvironment: false)
+        guard server.bindAndListen() else {
+            Ghostty.logger.warning("debug socket: could not listen on \(path, privacy: .public)")
+            return false
+        }
+        shared = server
+        return true
     }
 
-    private func start() -> Bool {
+    /// Close the socket `start` opened and refuse its clients' further
+    /// requests. The environment's socket stays. Main thread only.
+    static func stop() {
+        guard let current = shared, !current.fromEnvironment else { return }
+        shared = nil
+        current.shutDown()
+    }
+
+    let path: String
+    /// Read and changed on the main thread only, like `closed`.
+    private(set) var access: Access
+    private var closed = false
+    let fromEnvironment: Bool
+    private var source: DispatchSourceRead?
+    private static let acceptQueue = DispatchQueue(label: "ghostty.debug-socket")
+
+    private init(path: String, access: Access, fromEnvironment: Bool) {
+        self.path = path
+        self.access = access
+        self.fromEnvironment = fromEnvironment
+    }
+
+    private func bindAndListen() -> Bool {
         // Replace a stale socket, but never some other file at that path, nor
         // a live app's socket. The variable stays in the environment (the Zig
         // core holds on to it, so unsetenv breaks startup), so shells in this
@@ -65,11 +127,23 @@ final class DebugSocket {
             return false
         }
         chmod(path, 0o600)
-        listenFD = fd
-        let thread = Thread { [weak self] in self?.acceptLoop() }
-        thread.name = "ghostty.debug-socket"
-        thread.start()
+        // A dispatch source rather than a thread blocked in accept, so `stop`
+        // can close the socket: closing a descriptor doesn't wake an accept.
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: Self.acceptQueue)
+        source.setEventHandler { [weak self] in self?.acceptPending(fd) }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        self.source = source
         return true
+    }
+
+    private func shutDown() {
+        closed = true
+        source?.cancel()
+        source = nil
+        var info = stat()
+        if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { unlink(path) }
     }
 
     /// Whether an app is listening on `path`.
@@ -87,21 +161,23 @@ final class DebugSocket {
         }
     }
 
-    private func acceptLoop() {
+    private func acceptPending(_ listenFD: Int32) {
         while true {
             let client = accept(listenFD, nil, nil)
             if client < 0 {
                 if errno == EINTR { continue }
-                return
+                return  // EAGAIN: none left until the source fires again.
             }
+            // Accepted sockets inherit the listener's O_NONBLOCK; serve blocks.
+            _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
             var on: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            DispatchQueue.global(qos: .userInitiated).async { Self.serve(client) }
+            DispatchQueue.global(qos: .userInitiated).async { self.serve(client) }
         }
     }
 
     /// Answers each request line on `fd` in turn, running it on the main thread.
-    private static func serve(_ fd: Int32) {
+    private func serve(_ fd: Int32) {
         defer { close(fd) }
         var pending = Data()
         var chunk = [UInt8](repeating: 0, count: 65536)
@@ -113,7 +189,8 @@ final class DebugSocket {
                 let line = pending[pending.startIndex..<newline]
                 pending = Data(pending[pending.index(after: newline)...])
                 guard !line.isEmpty else { continue }
-                var reply = respond(to: Data(line))
+                let (body, open) = respond(to: Data(line))
+                var reply = body
                 reply.append(0x0A)
                 let sent = reply.withUnsafeBytes { raw -> Bool in
                     var offset = 0
@@ -124,20 +201,40 @@ final class DebugSocket {
                     }
                     return true
                 }
-                if !sent { return }
+                if !sent || !open { return }
             }
         }
     }
 
-    private static func respond(to line: Data) -> Data {
+    /// The reply to one request line, and whether to keep the connection.
+    private func respond(to line: Data) -> (Data, Bool) {
         var result: [String: Any]
+        var open = true
         if let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
            let cmd = request["cmd"] as? String {
             let done = DispatchSemaphore(value: 0)
             var answer: [String: Any] = [:]
             DispatchQueue.main.async {
-                DebugCommands.run(cmd, request) { reply in
+                if self.closed {
+                    open = false
+                    answer = ["ok": false, "error": "the debug socket was turned off"]
+                    done.signal()
+                    return
+                }
+                var args = request
+                if case .viewOnly(let extra) = self.access {
+                    guard Self.viewCommands.contains(cmd) || extra.contains(cmd) else {
+                        answer = ["ok": false, "error": "\(cmd) needs full access; this debug socket is view-only"]
+                        done.signal()
+                        return
+                    }
+                    args["path"] = nil
+                    args["dir"] = nil
+                }
+                let access = self.access.name
+                DebugCommands.run(cmd, args) { reply in
                     answer = reply
+                    if cmd == "ping" { answer["access"] = access }
                     done.signal()
                 }
             }
@@ -149,8 +246,8 @@ final class DebugSocket {
         // NaN or infinity raises an Objective-C exception that `try?` can't catch.
         guard JSONSerialization.isValidJSONObject(result),
               let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
-        else { return Data(#"{"ok":false,"error":"reply was not JSON-serializable"}"#.utf8) }
-        return data
+        else { return (Data(#"{"ok":false,"error":"reply was not JSON-serializable"}"#.utf8), open) }
+        return (data, open)
     }
 }
 
