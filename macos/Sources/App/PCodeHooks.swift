@@ -111,6 +111,10 @@ protocol PCodeAppHooks: AnyObject {
     /// The initial input that reopens a restored `session`.
     func resumeInput(session: String?) -> String?
 
+    /// A `file:` link clicked in `view` (a matched path or an OSC 8 target);
+    /// return true if handled instead of upstream's opener.
+    func openLocalFile(_ url: URL, from view: Ghostty.SurfaceView) -> Bool
+
     // MARK: SwiftUI
 
     /// What InspectorView shows for a surface (upstream: `SurfaceWrapper`).
@@ -182,6 +186,7 @@ private final class UpstreamHooks: PCodeAppHooks {
     func willKeyDown(_ view: Ghostty.SurfaceView, _ event: NSEvent) {}
     func restorableSession(_ view: Ghostty.SurfaceView) -> String? { nil }
     func resumeInput(session: String?) -> String? { nil }
+    func openLocalFile(_ url: URL, from view: Ghostty.SurfaceView) -> Bool { false }
 
     func surfaceContent(_ view: Ghostty.SurfaceView, isSplit: Bool) -> AnyView {
         AnyView(Ghostty.SurfaceWrapper(surfaceView: view, isSplit: isSplit))

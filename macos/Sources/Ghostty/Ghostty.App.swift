@@ -766,7 +766,7 @@ extension Ghostty {
                 checkForUpdates(app)
 
             case GHOSTTY_ACTION_OPEN_URL:
-                return openURL(action.action.open_url)
+                return openURL(action.action.open_url, target: target)
 
             case GHOSTTY_ACTION_UNDO:
                 return undo(app, target: target)
@@ -828,9 +828,20 @@ extension Ghostty {
         }
 
         private static func openURL(
-            _ v: ghostty_action_open_url_s
+            _ v: ghostty_action_open_url_s,
+            target: ghostty_target_s? = nil
         ) -> Bool {
             let action = Ghostty.Action.OpenURL(c: v)
+
+            // A local file clicked in a surface may open in pcode's own viewer.
+            // Only a file URL reaches the hook, so no target is launched from here.
+            if let target, target.tag == GHOSTTY_TARGET_SURFACE,
+               let surface = target.target.surface,
+               let view = surfaceView(from: surface),
+               let fileURL = localFileURL(action),
+               PCodeHooks.shared.openLocalFile(fileURL, from: view) {
+                return true
+            }
 
             // OSC 8 targets are producer-controlled terminal output. Keep them
             // out of the unrestricted generic opener so unsafe local files and
@@ -886,6 +897,17 @@ extension Ghostty {
             // Open with the default application for the URL
             NSWorkspace.shared.open(url)
             return true
+        }
+
+        /// The `file:` URL an open-URL action points at, or nil for anything else.
+        private static func localFileURL(_ action: Ghostty.Action.OpenURL) -> URL? {
+            if let candidate = URL(string: action.url), let scheme = candidate.scheme {
+                return scheme.lowercased() == "file" && candidate.isFileURL ? candidate : nil
+            }
+            // Matched link text without a scheme is a path, already resolved
+            // against the surface's directory by the core.
+            guard action.kind != .osc8, !action.url.isEmpty else { return nil }
+            return URL(filePath: NSString(string: action.url).standardizingPath)
         }
 
         private static func openUntrustedURL(_ value: String) -> Bool {
