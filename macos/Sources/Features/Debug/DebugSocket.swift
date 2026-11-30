@@ -224,7 +224,7 @@ final class DebugSocket {
                 let line = pending[pending.startIndex..<newline]
                 pending = Data(pending[pending.index(after: newline)...])
                 guard !line.isEmpty else { continue }
-                let (body, open) = respond(to: Data(line))
+                let (body, open) = respond(to: Data(line), from: fd)
                 var reply = body
                 reply.append(0x0A)
                 let sent = reply.withUnsafeBytes { raw -> Bool in
@@ -242,7 +242,14 @@ final class DebugSocket {
     }
 
     /// The reply to one request line, and whether to keep the connection.
-    private func respond(to line: Data) -> (Data, Bool) {
+    /// Whether the client on `fd` is still there: a hung-up peer reads as end
+    /// of file. Main thread, while that client's thread waits for its reply.
+    private static func connected(_ fd: Int32) -> Bool {
+        var byte: UInt8 = 0
+        return recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) != 0
+    }
+
+    private func respond(to line: Data, from fd: Int32) -> (Data, Bool) {
         var result: [String: Any]
         var open = true
         if let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
@@ -267,7 +274,11 @@ final class DebugSocket {
                     args["dir"] = nil
                 }
                 let access = self.access.name
-                DebugCommands.run(cmd, args) { reply in
+                DebugCommands.run(
+                    cmd, args,
+                    allowed: { !self.closed && self.access == .full },
+                    wanted: { Self.connected(fd) }
+                ) { reply in
                     answer = reply
                     if cmd == "ping" { answer["access"] = access }
                     done.signal()
@@ -307,22 +318,45 @@ enum DebugCommands {
     private static var driving = false
     private static var waitingToDrive: [() -> Void] = []
 
-    static func run(_ cmd: String, _ args: [String: Any], reply: @escaping Reply) {
+    /// `allowed` says whether the socket the request came in on may still
+    /// drive the app, `wanted` whether its client is still waiting: a driving
+    /// command checks both when its turn comes, so one that waited out a
+    /// downgrade, or whose client gave up (and may retry), never acts late.
+    static func run(
+        _ cmd: String,
+        _ args: [String: Any],
+        allowed: @escaping () -> Bool,
+        wanted: @escaping () -> Bool,
+        reply: @escaping Reply
+    ) {
         guard drivingCommands.contains(cmd) else {
             perform(cmd, args, reply: reply)
             return
         }
         let start = {
             driving = true
-            // Waited out a downgrade or Off: refuse rather than act late.
-            let allowed = DebugSocket.allowsInput
-            let run: (@escaping Reply) -> Void = allowed
-                ? { perform(cmd, args, reply: $0) }
-                : { $0(["ok": false, "error": "\(cmd) needs full access; this debug socket is view-only"]) }
-            run { body in
+            var replied = false
+            let complete: Reply = { body in
+                guard !replied else {
+                    assertionFailure("debug command \(cmd) replied twice")
+                    return
+                }
+                replied = true
                 reply(body)
                 driving = false
-                if !waitingToDrive.isEmpty { waitingToDrive.removeFirst()() }
+                // Async, not nested: whatever the finished command queued on
+                // the main thread (a menu action, a button click) runs first.
+                if !waitingToDrive.isEmpty {
+                    let next = waitingToDrive.removeFirst()
+                    DispatchQueue.main.async(execute: next)
+                }
+            }
+            if !wanted() {
+                complete(["ok": false, "error": "the client left before \(cmd)'s turn"])
+            } else if !allowed() {
+                complete(["ok": false, "error": "\(cmd) needs full access; this debug socket is view-only"])
+            } else {
+                perform(cmd, args, reply: complete)
             }
         }
         if driving {
@@ -405,8 +439,9 @@ enum DebugCommands {
         }
         menu.update()
         guard item.isEnabled else { throw Failure("menu item \(item.title) is disabled") }
-        finish(["item": item.title])
+        // Queued before the reply, so it runs before the next driving command.
         DispatchQueue.main.async { menu.performActionForItem(at: menu.index(of: item)) }
+        finish(["item": item.title])
     }
 
     /// `{"cmd": "press", "title": "Cancel"}`: click a button in a visible
@@ -426,8 +461,8 @@ enum DebugCommands {
         for window in ordered {
             guard let root = window.contentView?.superview ?? window.contentView,
                   let button = find(root) else { continue }
-            finish(["button": button.title, "window": window.title])
             DispatchQueue.main.async { button.performClick(nil) }
+            finish(["button": button.title, "window": window.title])
             return
         }
         throw Failure("no button \(title)")
