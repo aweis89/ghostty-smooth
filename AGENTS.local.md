@@ -1,3 +1,5 @@
+> **Retired 2026-11-30.** Pcode.app now builds from upstream Ghostty plus the patch series in the pcode repo (`app/ghostty/patches`, Swift deps in `app/macos/Deps`); see its `dev/ghostty-app-plan.md`. This repo is archived: make changes in pcode.
+
 # pcode fork notes
 
 Fork-specific rules for agents. `AGENTS.md` belongs to upstream Ghostty: leave
