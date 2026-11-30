@@ -18,6 +18,8 @@
 		A51BFC2D2F00000000E92F16 /* Textual in Frameworks */ = {isa = PBXBuildFile; productRef = A51BFC2C2F00000000E92F16 /* Textual */; };
 		A51BFC302F00000000E92F16 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = A51BFC2F2F00000000E92F16 /* Markdown */; };
 		A51BFC332F00000000E92F16 /* CodeEditSourceEditor in Frameworks */ = {isa = PBXBuildFile; productRef = A51BFC322F00000000E92F16 /* CodeEditSourceEditor */; };
+		A51BFC362F00000000E92F16 /* LanguageServerProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A51BFC352F00000000E92F16 /* LanguageServerProtocol */; };
+		A51BFC392F00000000E92F16 /* JSONRPC in Frameworks */ = {isa = PBXBuildFile; productRef = A51BFC382F00000000E92F16 /* JSONRPC */; };
 		A546F1142D7B68D7003B11A0 /* locale in Resources */ = {isa = PBXBuildFile; fileRef = A546F1132D7B68D7003B11A0 /* locale */; };
 		A553F4142E06EB1600257779 /* Ghostty.icon in Resources */ = {isa = PBXBuildFile; fileRef = A553F4122E06EB1600257779 /* Ghostty.icon */; };
 		A56B880B2A840447007A0E29 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A56B880A2A840447007A0E29 /* Carbon.framework */; };
@@ -156,6 +158,8 @@
 				A51BFC2D2F00000000E92F16 /* Textual in Frameworks */,
 				A51BFC302F00000000E92F16 /* Markdown in Frameworks */,
 				A51BFC332F00000000E92F16 /* CodeEditSourceEditor in Frameworks */,
+				A51BFC362F00000000E92F16 /* LanguageServerProtocol in Frameworks */,
+				A51BFC392F00000000E92F16 /* JSONRPC in Frameworks */,
 				A56B880B2A840447007A0E29 /* Carbon.framework in Frameworks */,
 				A571AB1D2A206FCF00248498 /* GhosttyKit.xcframework in Frameworks */,
 			);
@@ -312,6 +316,8 @@
 				A51BFC2C2F00000000E92F16 /* Textual */,
 				A51BFC2F2F00000000E92F16 /* Markdown */,
 				A51BFC322F00000000E92F16 /* CodeEditSourceEditor */,
+				A51BFC352F00000000E92F16 /* LanguageServerProtocol */,
+				A51BFC382F00000000E92F16 /* JSONRPC */,
 			);
 			productName = Ghostty;
 			productReference = A5B30531299BEAAA0047F10C /* Ghostty.app */;
@@ -358,6 +364,8 @@
 				A51BFC2B2F00000000E92F16 /* XCRemoteSwiftPackageReference "textual" */,
 				A51BFC2E2F00000000E92F16 /* XCRemoteSwiftPackageReference "swift-markdown" */,
 				A51BFC312F00000000E92F16 /* XCRemoteSwiftPackageReference "CodeEditSourceEditor" */,
+				A51BFC342F00000000E92F16 /* XCRemoteSwiftPackageReference "LanguageServerProtocol" */,
+				A51BFC372F00000000E92F16 /* XCRemoteSwiftPackageReference "JSONRPC" */,
 			);
 			productRefGroup = A5B30532299BEAAA0047F10C /* Products */;
 			projectDirPath = "";
@@ -1139,6 +1147,22 @@
 				version = 0.15.2;
 			};
 		};
+		A51BFC342F00000000E92F16 /* XCRemoteSwiftPackageReference "LanguageServerProtocol" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ChimeHQ/LanguageServerProtocol";
+			requirement = {
+				kind = exactVersion;
+				version = 0.14.2;
+			};
+		};
+		A51BFC372F00000000E92F16 /* XCRemoteSwiftPackageReference "JSONRPC" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ChimeHQ/JSONRPC";
+			requirement = {
+				kind = exactVersion;
+				version = 0.9.2;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1161,6 +1185,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A51BFC312F00000000E92F16 /* XCRemoteSwiftPackageReference "CodeEditSourceEditor" */;
 			productName = CodeEditSourceEditor;
+		};
+		A51BFC352F00000000E92F16 /* LanguageServerProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51BFC342F00000000E92F16 /* XCRemoteSwiftPackageReference "LanguageServerProtocol" */;
+			productName = LanguageServerProtocol;
+		};
+		A51BFC382F00000000E92F16 /* JSONRPC */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51BFC372F00000000E92F16 /* XCRemoteSwiftPackageReference "JSONRPC" */;
+			productName = JSONRPC;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

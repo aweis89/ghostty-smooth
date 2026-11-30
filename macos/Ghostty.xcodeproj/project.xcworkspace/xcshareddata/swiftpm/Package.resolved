@@ -1,5 +1,5 @@
 {
-  "originHash" : "30dae5ac5233ce6d5b22b50e47cfcc17dccb2b9daa98ac0127ec86b748e058f8",
+  "originHash" : "6b7dbe269e6638879b8a2edd53ead1fa7e58d8331ce6da17a12bf9b9175ffdd0",
   "pins" : [
     {
       "identity" : "codeeditlanguages",
@@ -35,6 +35,24 @@
       "state" : {
         "revision" : "d7ac3f11f22ec2e820187acce8f3a3fb7aa8ddec",
         "version" : "0.12.1"
+      }
+    },
+    {
+      "identity" : "jsonrpc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ChimeHQ/JSONRPC",
+      "state" : {
+        "revision" : "29987f721374f30e686af40ccffd0b13b14dde1f",
+        "version" : "0.9.2"
+      }
+    },
+    {
+      "identity" : "languageserverprotocol",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ChimeHQ/LanguageServerProtocol",
+      "state" : {
+        "revision" : "48ab36295c56c6cc5ba783a37a0c1324fef54ff6",
+        "version" : "0.14.2"
       }
     },
     {
