@@ -296,7 +296,44 @@ enum DebugCommands {
         init(_ message: String) { self.message = message }
     }
 
+    /// Commands that act on the UI. They run one at a time, in arrival order,
+    /// so input from parallel clients never interleaves within a command
+    /// (keystrokes of two `type`s mixed into one terminal).
+    static let drivingCommands: Set<String> = [
+        "key", "type", "click", "drag", "move", "scroll", "activate", "focus",
+        "menu", "press", "settings", "sidebar", "peek",
+    ]
+    /// Main thread only: whether a driving command is playing, and those waiting.
+    private static var driving = false
+    private static var waitingToDrive: [() -> Void] = []
+
     static func run(_ cmd: String, _ args: [String: Any], reply: @escaping Reply) {
+        guard drivingCommands.contains(cmd) else {
+            perform(cmd, args, reply: reply)
+            return
+        }
+        let start = {
+            driving = true
+            // Waited out a downgrade or Off: refuse rather than act late.
+            let allowed = DebugSocket.allowsInput
+            let run: (@escaping Reply) -> Void = allowed
+                ? { perform(cmd, args, reply: $0) }
+                : { $0(["ok": false, "error": "\(cmd) needs full access; this debug socket is view-only"]) }
+            run { body in
+                reply(body)
+                driving = false
+                if !waitingToDrive.isEmpty { waitingToDrive.removeFirst()() }
+            }
+        }
+        if driving {
+            waitingToDrive.append(start)
+        } else {
+            start()
+        }
+    }
+
+    /// Runs one command; calls `reply` exactly once, errors included.
+    private static func perform(_ cmd: String, _ args: [String: Any], reply: @escaping Reply) {
         let finish: Reply = { body in
             var body = body
             body["ok"] = body["ok"] ?? true

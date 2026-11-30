@@ -174,6 +174,12 @@ enum DebugSnapshot {
         FileManager.default.temporaryDirectory.appendingPathComponent(name).path
     }
 
+    /// A timestamp plus a random suffix: clients snapping in parallel within
+    /// the same millisecond must not share (and delete) each other's file.
+    static func uniqueStamp() -> String {
+        "\(timestamp())-\(UUID().uuidString.prefix(8).lowercased())"
+    }
+
     static func timestamp() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
@@ -235,7 +241,7 @@ enum DebugSnapshot {
     }
 
     static func snap(_ args: [String: Any]) throws -> [String: Any] {
-        let path = args["path"] as? String ?? privateTemp("ghostty-snap-\(timestamp()).png")
+        let path = args["path"] as? String ?? privateTemp("ghostty-snap-\(uniqueStamp()).png")
         if args["raw"] as? Bool == true {
             // A terminal's own last frame, its whole grid, before any clipping.
             let view = try DebugCommands.surface(args["surface"] as? String)
@@ -258,7 +264,7 @@ enum DebugSnapshot {
         let window = try DebugCommands.window(args)
         let recording = Recording(
             window: window,
-            dir: args["dir"] as? String ?? privateTemp("ghostty-record-\(timestamp())"),
+            dir: args["dir"] as? String ?? privateTemp("ghostty-record-\(uniqueStamp())"),
             seconds: min((args["seconds"] as? NSNumber)?.doubleValue ?? 2, 30),
             fps: min((args["fps"] as? NSNumber)?.doubleValue ?? 30, 120),
             scale: scale(args, window, default: 0.5),
